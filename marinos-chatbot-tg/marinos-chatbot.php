@@ -3,7 +3,7 @@
  * Plugin Name: Marinos Telegram
  * Plugin URI:  https://marinosajans.com.tr
  * Description: Website ziyaretçisi mesaj yazar → Telegram'a düşer → operatör cevaplar → widget'a yansır.
- * Version:     3.1.4
+ * Version:     3.1.5
  * Author:      Marinos Ajans
  * Author URI:  https://marinosajans.com.tr
  * License:     GPL2
@@ -12,7 +12,7 @@
 
 if ( ! defined( 'ABSPATH' ) ) exit;
 
-define( 'MARINOS_TG_VERSION', '3.1.4' );
+define( 'MARINOS_TG_VERSION', '3.1.5' );
 define( 'MARINOS_TG_PATH', plugin_dir_path( __FILE__ ) );
 define( 'MARINOS_TG_URL',  plugin_dir_url( __FILE__ ) );
 

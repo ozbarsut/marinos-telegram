@@ -15,7 +15,7 @@
     var lastReplyId   = 0;
     var pollCount     = 0;
     var POLL_INTERVAL = 4000;  // 4 saniyede bir
-    var POLL_TIMEOUT  = 15;    // 15 × 4s = 60 saniye → chat sıfırla
+    var POLL_TIMEOUT  = 900;   // 900 × 4s = 1 saat → sayfa açık kaldığı sürece sessizce dinler
 
     // =============================================
     // localStorage'dan oturumu yükle (sayfa sürekliliği)
@@ -34,14 +34,17 @@
         } catch(e) { return null; }
     }
 
-    function saveSession(sessionId, history, messages) {
+    function saveSession(sessionId, history, messages, lastReplyIdArg) {
         try {
-            localStorage.setItem(SK, JSON.stringify({
+            var stored = {
                 sessionId: sessionId,
                 history: history,
                 messages: messages,
                 ts: Date.now()
-            }));
+            };
+            // lastReplyId: parametre verildiyse onu, yoksa mevcut global değeri sakla
+            stored.lastReplyId = (typeof lastReplyIdArg !== 'undefined') ? lastReplyIdArg : lastReplyId;
+            localStorage.setItem(SK, JSON.stringify(stored));
         } catch(e) {}
     }
 
@@ -54,6 +57,8 @@
     var sessionId = saved ? saved.sessionId : ('mc_' + Math.random().toString(36).substr(2,12) + '_' + Date.now());
     var history   = saved ? (saved.history || []) : [];
     var savedMsgs = saved ? (saved.messages || []) : [];
+    // lastReplyId localStorage'dan restore edilir — sayfa yenilense bile çift cevap düşmesin
+    lastReplyId   = saved ? (parseInt(saved.lastReplyId, 10) || 0) : 0;
 
     // =============================================
     // DOM
@@ -97,6 +102,11 @@
         });
         // Önceki konuşma varsa chatı açık başlat
         openChat(true); // silent=true, yazıyor animasyonu olmasın
+        // Ziyaretçi daha önce mesaj attıysa polling'i tekrar başlat —
+        // sayfa yenilenince operatörün ara cevapları kaybolmasın diye.
+        if (msgCount > 0) {
+            startPolling();
+        }
     } else if (cfg.auto_open === '1') {
         // Önceki konuşma yok, ayara göre otomatik aç
         var delay = (parseInt(cfg.greeting_delay) || 1) * 1000;
@@ -270,16 +280,17 @@
     // =============================================
     function startPolling() {
         pollCount = 0;
+        // Aynı anda iki interval kurmamak için garanti
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
         pollTimer = setInterval(function () {
             pollCount++;
 
-            // 1 dakika geçti, cevap gelmedi → chat sıfırla
+            // Çok uzun süre cevap gelmediyse sessizce polling'i durdur —
+            // chat'i SIFIRLAMA, session korunsun. Ziyaretçi yeni mesaj
+            // yazarsa polling tekrar başlar; sayfayı yenilerse yine başlar.
+            // Müşteri hizmetlerinde operatör 1 dakikadan çok daha geç de cevaplayabilir.
             if (pollCount > POLL_TIMEOUT) {
                 stopPolling();
-                appendBotMessage('Ekibimiz şu an yanıt veremedi. Yeni bir konuşma başlatmak için birkaç saniye bekleniyor...');
-                setTimeout(function () {
-                    resetChat();
-                }, 3000);
                 return;
             }
 
@@ -297,6 +308,8 @@
                         lastReplyId = res.data.last_reply_id || lastReplyId;
                         appendBotMessage(res.data.reply);
                         history.push({ role: 'model', text: res.data.reply });
+                        // localStorage'a yeni lastReplyId'yi de yaz
+                        saveSession(sessionId, history, savedMsgs, lastReplyId);
                         // Cevap geldi ama polling devam eder (çoklu cevap için)
                         // pollCount sıfırla — operatör yazmaya devam edebilir
                         pollCount = 0;
