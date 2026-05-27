@@ -3,7 +3,7 @@
  * Plugin Name: Marinos Telegram
  * Plugin URI:  https://marinosajans.com.tr
  * Description: Website ziyaretçisi mesaj yazar → Telegram'a düşer → operatör cevaplar → widget'a yansır.
- * Version:     3.1.3
+ * Version:     3.1.4
  * Author:      Marinos Ajans
  * Author URI:  https://marinosajans.com.tr
  * License:     GPL2
@@ -12,7 +12,7 @@
 
 if ( ! defined( 'ABSPATH' ) ) exit;
 
-define( 'MARINOS_TG_VERSION', '3.1.3' );
+define( 'MARINOS_TG_VERSION', '3.1.4' );
 define( 'MARINOS_TG_PATH', plugin_dir_path( __FILE__ ) );
 define( 'MARINOS_TG_URL',  plugin_dir_url( __FILE__ ) );
 
@@ -111,4 +111,25 @@ function marinos_tg_ensure_tables() {
         PRIMARY KEY (id),
         KEY idx_session (session_id)
     ) $charset;" );
+}
+
+// ─── Webhook olay log'u (son 50) — admin panelde gösterilir ────────────────
+function marinos_tg_debug_log( $event, $detail = '', $payload = null ) {
+    $log = get_option( 'marinos_tg_webhook_log', [] );
+    if ( ! is_array( $log ) ) {
+        $log = [];
+    }
+
+    array_unshift( $log, [
+        'time'    => current_time( 'mysql' ),
+        'event'   => (string) $event,
+        'detail'  => (string) $detail,
+        'payload' => $payload !== null ? wp_json_encode( $payload ) : '',
+    ] );
+
+    $log = array_slice( $log, 0, 50 );
+    update_option( 'marinos_tg_webhook_log', $log, false );
+
+    // PHP error log'una da düş (debug.log için, WP_DEBUG'dan bağımsız).
+    error_log( '[Marinos TG] ' . $event . ( $detail ? ' — ' . $detail : '' ) );
 }

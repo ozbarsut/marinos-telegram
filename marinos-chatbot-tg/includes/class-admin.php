@@ -8,9 +8,51 @@ class Marinos_TG_Admin {
         add_action( 'admin_post_marinos_test_email',      [ $this, 'send_test_email' ] );
         add_action( 'admin_post_marinos_test_tg',         [ $this, 'send_test_tg' ] );
         add_action( 'admin_post_marinos_setup_webhook',   [ $this, 'setup_webhook' ] );
+        add_action( 'admin_post_marinos_tg_webhook_info', [ $this, 'fetch_webhook_info' ] );
+        add_action( 'admin_post_marinos_tg_clear_log',    [ $this, 'clear_webhook_log' ] );
         add_action( 'admin_post_marinos_delete_session',  [ $this, 'delete_session' ] );
         add_action( 'admin_init',            [ $this, 'register_settings' ] );
         add_action( 'admin_enqueue_scripts', [ $this, 'enqueue_assets' ] );
+    }
+
+    // ─── Telegram getWebhookInfo ─────────────────────────────────────────────
+    public function fetch_webhook_info() {
+        check_admin_referer( 'marinos_tg_webhook_info' );
+        if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Yetersiz yetki.' );
+
+        $token = get_option( 'marinos_chatbot_tg_token', '' );
+        if ( empty( $token ) ) {
+            update_option( 'marinos_tg_webhook_info', [ 'ok' => false, 'error' => 'Bot Token girilmemiş.' ], false );
+            wp_redirect( admin_url( 'admin.php?page=marinos-chatbot&tg_info=done' ) );
+            exit;
+        }
+
+        $response = wp_remote_get( "https://api.telegram.org/bot{$token}/getWebhookInfo", [ 'timeout' => 10 ] );
+        if ( is_wp_error( $response ) ) {
+            update_option( 'marinos_tg_webhook_info', [
+                'ok'    => false,
+                'error' => $response->get_error_message(),
+                'ts'    => current_time( 'mysql' ),
+            ], false );
+        } else {
+            $data = json_decode( wp_remote_retrieve_body( $response ), true );
+            update_option( 'marinos_tg_webhook_info', [
+                'ok'   => ! empty( $data['ok'] ),
+                'data' => $data['result'] ?? $data,
+                'ts'   => current_time( 'mysql' ),
+            ], false );
+        }
+
+        wp_redirect( admin_url( 'admin.php?page=marinos-chatbot&tg_info=done#mc-diag' ) );
+        exit;
+    }
+
+    public function clear_webhook_log() {
+        check_admin_referer( 'marinos_tg_clear_log' );
+        if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Yetersiz yetki.' );
+        delete_option( 'marinos_tg_webhook_log' );
+        wp_redirect( admin_url( 'admin.php?page=marinos-chatbot&tg_log_cleared=1#mc-diag' ) );
+        exit;
     }
 
     // ─── Webhook'u otomatik kur ───────────────────────────────────────────────
@@ -417,6 +459,99 @@ class Marinos_TG_Admin {
                         </div>
                     </div>
                     <div class="mc-field" style="margin-top:12px;"><label>Z-Index</label><input type="number" name="marinos_chatbot_zindex" value="<?php echo esc_attr($zindex); ?>" style="width:100px;"></div>
+                </div>
+
+                <?php /* ─── Webhook Tanı Paneli ───────────────────────────── */ ?>
+                <div id="mc-diag" class="mc-section mc-tg" style="border-color:#ef4444;">
+                    <h2 style="color:#b91c1c;">Webhook Tanı (Telegram → Site)</h2>
+
+                    <?php
+                    $info        = get_option( 'marinos_tg_webhook_info', null );
+                    $logs        = get_option( 'marinos_tg_webhook_log', [] );
+                    $webhook_url = rest_url( 'marinos-chatbot/v1/telegram' );
+                    $info_url    = wp_nonce_url( admin_url( 'admin-post.php?action=marinos_tg_webhook_info' ), 'marinos_tg_webhook_info' );
+                    $clear_url   = wp_nonce_url( admin_url( 'admin-post.php?action=marinos_tg_clear_log' ),    'marinos_tg_clear_log' );
+                    ?>
+
+                    <p style="font-size:13px;">
+                        Beklenen webhook URL'i:
+                        <span class="mc-code"><?php echo esc_html( $webhook_url ); ?></span>
+                    </p>
+
+                    <p>
+                        <a href="<?php echo esc_url( $info_url ); ?>" class="button button-primary">Telegram'dan Webhook Bilgisi Al</a>
+                        <a href="<?php echo esc_url( $clear_url ); ?>" class="button" style="margin-left:8px;">Log'u Temizle</a>
+                    </p>
+
+                    <?php if ( isset( $_GET['tg_info'] ) ): ?>
+                        <div class="notice notice-info is-dismissible" style="margin:6px 0;"><p>Webhook bilgisi güncellendi.</p></div>
+                    <?php endif; ?>
+                    <?php if ( isset( $_GET['tg_log_cleared'] ) ): ?>
+                        <div class="notice notice-success is-dismissible" style="margin:6px 0;"><p>Log temizlendi.</p></div>
+                    <?php endif; ?>
+
+                    <?php if ( $info && ! empty( $info['ok'] ) && ! empty( $info['data'] ) ):
+                        $d = $info['data']; ?>
+                        <table class="widefat striped" style="margin-top:10px;">
+                            <tbody>
+                                <tr><th style="width:220px;">Kayıtlı URL</th>
+                                    <td>
+                                        <?php $url = $d['url'] ?? ''; ?>
+                                        <code><?php echo esc_html( $url ?: '(boş — webhook kurulu değil!)' ); ?></code>
+                                        <?php if ( $url && $url !== $webhook_url ): ?>
+                                            <p style="color:#b91c1c;font-weight:600;margin:6px 0 0;">⚠ Kayıtlı URL beklenen URL ile eşleşmiyor. Üstteki "Webhook Kur" butonuna basın.</p>
+                                        <?php elseif ( ! $url ): ?>
+                                            <p style="color:#b91c1c;font-weight:600;margin:6px 0 0;">⚠ Telegram'da webhook hiç kayıtlı değil. "Webhook Kur" butonuna basın.</p>
+                                        <?php else: ?>
+                                            <p style="color:#15803d;font-weight:600;margin:6px 0 0;">✓ URL doğru.</p>
+                                        <?php endif; ?>
+                                    </td></tr>
+                                <tr><th>Bekleyen güncelleme</th><td><?php echo (int) ( $d['pending_update_count'] ?? 0 ); ?></td></tr>
+                                <tr><th>Son hata zamanı</th>
+                                    <td><?php echo ! empty( $d['last_error_date'] ) ? esc_html( date_i18n( 'd.m.Y H:i:s', (int) $d['last_error_date'] ) ) : '—'; ?></td></tr>
+                                <tr><th>Son hata mesajı</th>
+                                    <td><?php echo ! empty( $d['last_error_message'] ) ? '<span style="color:#b91c1c;">' . esc_html( $d['last_error_message'] ) . '</span>' : '—'; ?></td></tr>
+                                <tr><th>Max bağlantı</th><td><?php echo (int) ( $d['max_connections'] ?? 0 ); ?></td></tr>
+                                <tr><th>İzin verilen güncellemeler</th>
+                                    <td><?php echo ! empty( $d['allowed_updates'] ) ? esc_html( implode( ', ', (array) $d['allowed_updates'] ) ) : '(varsayılan — message dahil)'; ?></td></tr>
+                                <tr><th>Sorgulama zamanı</th><td><?php echo esc_html( $info['ts'] ?? '' ); ?></td></tr>
+                            </tbody>
+                        </table>
+                    <?php elseif ( $info && ! empty( $info['error'] ) ): ?>
+                        <p style="color:#b91c1c;"><strong>Hata:</strong> <?php echo esc_html( $info['error'] ); ?></p>
+                    <?php endif; ?>
+
+                    <h3 style="margin-top:18px;font-size:13px;">Son Webhook Olayları (en son 50)</h3>
+                    <?php if ( empty( $logs ) ): ?>
+                        <p style="font-size:13px;color:#64748b;">
+                            Henüz hiç webhook olayı kaydedilmemiş. Bu, Telegram'ın bu siteye <em>hiç</em>
+                            POST isteği göndermediği anlamına gelir. Üstteki "Telegram'dan Webhook Bilgisi Al"
+                            butonuyla kayıtlı URL ve son hatayı kontrol edin.
+                        </p>
+                    <?php else: ?>
+                        <table class="widefat striped" style="font-size:12px;">
+                            <thead><tr><th style="width:150px;">Zaman</th><th style="width:160px;">Olay</th><th>Detay</th></tr></thead>
+                            <tbody>
+                            <?php foreach ( $logs as $row ):
+                                $ev    = $row['event']  ?? '';
+                                $color = $ev === 'reply_saved' ? '#15803d' : ( $ev === 'db_error' ? '#b91c1c' : '#64748b' );
+                                ?>
+                                <tr>
+                                    <td><code><?php echo esc_html( $row['time'] ?? '' ); ?></code></td>
+                                    <td><strong style="color:<?php echo $color; ?>;"><?php echo esc_html( $ev ); ?></strong></td>
+                                    <td>
+                                        <?php echo esc_html( $row['detail'] ?? '' ); ?>
+                                        <?php if ( ! empty( $row['payload'] ) ): ?>
+                                            <details style="margin-top:4px;"><summary style="cursor:pointer;color:#1d4ed8;">payload</summary>
+                                                <pre style="white-space:pre-wrap;word-break:break-all;background:#f8fafc;border:1px solid #e2e8f0;padding:6px;border-radius:4px;margin:4px 0 0;font-size:11px;max-height:240px;overflow:auto;"><?php echo esc_html( $row['payload'] ); ?></pre>
+                                            </details>
+                                        <?php endif; ?>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    <?php endif; ?>
                 </div>
 
                 <?php submit_button( 'Kaydet' ); ?>
